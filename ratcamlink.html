@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CamLink</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.2/peerjs.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;800&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #080b0f;
+    --surface: #0e1318;
+    --border: #1c2530;
+    --accent: #00e5ff;
+    --accent2: #ff3d6e;
+    --text: #e8f0f7;
+    --muted: #4a6070;
+    --success: #00e5a0;
+    --warn: #ffb340;
+  }
+
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: 'Syne', sans-serif; overflow-x: hidden; }
+
+  body::before {
+    content: ''; position: fixed; inset: 0;
+    background-image: linear-gradient(rgba(0,229,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(0,229,255,0.03) 1px, transparent 1px);
+    background-size: 40px 40px; pointer-events: none; z-index: 0;
+  }
+  body::after {
+    content: ''; position: fixed; top: -40%; left: -20%; width: 60%; height: 80%;
+    background: radial-gradient(ellipse, rgba(0,229,255,0.04) 0%, transparent 70%);
+    pointer-events: none; z-index: 0; animation: drift 20s ease-in-out infinite alternate;
+  }
+  @keyframes drift { from { transform: translate(0,0); } to { transform: translate(10%,5%); } }
+
+  .app { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; }
+
+  header { padding: 20px 32px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
+  .logo { font-size: 22px; font-weight: 800; letter-spacing: -0.5px; }
+  .logo span { color: var(--accent); }
+
+  .status-pill { display: flex; align-items: center; gap: 8px; font-family: 'DM Mono', monospace; font-size: 12px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); padding: 6px 14px; border-radius: 100px; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); transition: background 0.3s; }
+  .status-dot.connected { background: var(--success); box-shadow: 0 0 8px var(--success); animation: blink 2s infinite; }
+  .status-dot.ready { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 40px 24px; }
+  .container { width: 100%; max-width: 700px; }
+
+  .mode-selector { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 40px; }
+  .mode-btn { background: var(--surface); border: 1px solid var(--border); color: var(--muted); padding: 20px; border-radius: 12px; cursor: pointer; font-family: 'Syne', sans-serif; font-size: 15px; font-weight: 600; transition: all 0.2s; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .mode-btn:hover { border-color: var(--accent); color: var(--text); }
+  .mode-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(0,229,255,0.05); }
+  .mode-btn .mode-icon { font-size: 28px; line-height: 1; }
+  .mode-btn .mode-label { font-size: 13px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 32px; display: none; animation: fadeUp 0.3s ease; }
+  .panel.active { display: block; }
+  @keyframes fadeUp { from { opacity:0; transform:translateY(12px); } to { opacity:1; transform:translateY(0); } }
+  .panel-title { font-size: 13px; font-weight: 600; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); margin-bottom: 24px; }
+
+  .video-wrapper { position: relative; width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); margin-bottom: 20px; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .video-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: var(--muted); font-size: 14px; pointer-events: none; }
+  .video-overlay .cam-icon { font-size: 36px; opacity: 0.3; }
+  video.streaming + .video-overlay { display: none; }
+
+  .live-badge { position: absolute; top: 12px; left: 12px; background: var(--accent2); color: #fff; font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 500; padding: 4px 10px; border-radius: 4px; display: none; align-items: center; gap: 5px; }
+  .live-badge::before { content:''; width:6px; height:6px; background:#fff; border-radius:50%; animation: blink 1s infinite; }
+  .live-badge.visible { display: flex; }
+
+  /* Viewer-mic-active badge shown on sharer side */
+  .mic-badge { position: absolute; top: 12px; right: 12px; background: rgba(255,179,64,0.15); border: 1px solid var(--warn); color: var(--warn); font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 500; padding: 4px 10px; border-radius: 4px; display: none; align-items: center; gap: 5px; }
+  .mic-badge::before { content:''; width:6px; height:6px; background:var(--warn); border-radius:50%; animation: blink 0.8s infinite; }
+  .mic-badge.visible { display: flex; }
+
+  .room-display { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 20px 24px; margin-bottom: 20px; display: none; }
+  .room-display.visible { display: block; }
+  .room-label { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--muted); letter-spacing: 1px; margin-bottom: 10px; text-transform: uppercase; }
+  .room-code { font-family: 'DM Mono', monospace; font-size: 28px; font-weight: 500; letter-spacing: 6px; color: var(--accent); user-select: all; }
+  .room-hint { font-size: 13px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+
+  .input-row { display: flex; gap: 12px; margin-bottom: 16px; }
+  input[type="text"] { flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); font-family: 'DM Mono', monospace; font-size: 20px; letter-spacing: 4px; padding: 14px 18px; border-radius: 10px; outline: none; transition: border-color 0.2s; text-transform: uppercase; }
+  input[type="text"]::placeholder { color: var(--muted); letter-spacing: 2px; font-size: 14px; }
+  input[type="text"]:focus { border-color: var(--accent); }
+
+  .btn { background: var(--accent); color: var(--bg); border: none; padding: 14px 24px; border-radius: 10px; font-family: 'Syne', sans-serif; font-size: 15px; font-weight: 700; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
+  .btn:hover { background: #33eeff; transform: translateY(-1px); }
+  .btn:active { transform: translateY(0); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+  .btn.danger { background: var(--accent2); color: #fff; }
+  .btn.danger:hover { background: #ff6b8a; }
+  .btn.warn { background: var(--warn); color: #000; }
+  .btn.warn:hover { background: #ffc55a; }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+  select { background: var(--bg); border: 1px solid var(--border); color: var(--text); font-family: 'DM Mono', monospace; font-size: 12px; padding: 8px 12px; border-radius: 8px; outline: none; cursor: pointer; flex: 1; min-width: 0; }
+
+  /* Audio controls bar on viewer side */
+  .audio-bar { display: none; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .audio-bar.visible { display: flex; }
+  .audio-bar-label { font-family: 'DM Mono', monospace; font-size: 11px; color: var(--muted); letter-spacing: 1px; text-transform: uppercase; flex: 1; }
+
+  /* Mic level meter */
+  .mic-meter { width: 80px; height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; }
+  .mic-meter-bar { height: 100%; width: 0%; background: var(--success); border-radius: 4px; transition: width 0.08s; }
+
+  .log { font-family: 'DM Mono', monospace; font-size: 12px; color: var(--muted); line-height: 1.9; min-height: 20px; max-height: 120px; overflow-y: auto; }
+  .log .entry { display: flex; gap: 10px; }
+  .log .entry.ok { color: var(--success); }
+  .log .entry.err { color: var(--accent2); }
+  .log .entry.info { color: var(--accent); }
+  .log .ts { opacity: 0.5; flex-shrink: 0; }
+
+  .fullscreen-btn { position: absolute; bottom: 12px; right: 12px; background: rgba(0,0,0,0.6); border: 1px solid rgba(255,255,255,0.1); color: #fff; padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; }
+  .fullscreen-btn:hover { background: rgba(0,0,0,0.85); }
+
+  .mute-btn { position: absolute; bottom: 12px; left: 12px; background: rgba(0,0,0,0.7); border: 1px solid rgba(255,100,100,0.4); color: #ffaaaa; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; font-family: 'DM Mono', monospace; display: none; transition: all 0.2s; }
+  .mute-btn:hover { background: rgba(0,0,0,0.9); }
+  .mute-btn.visible { display: block; }
+  .mute-btn.unmuted { border-color: rgba(0,229,255,0.3); color: var(--accent); }
+
+  .step-hint { background: rgba(0,229,255,0.06); border: 1px solid rgba(0,229,255,0.15); border-radius: 8px; padding: 12px 16px; font-size: 13px; color: var(--muted); margin-bottom: 20px; line-height: 1.6; }
+  .step-hint strong { color: var(--accent); }
+
+  @media (max-width: 500px) {
+    header { padding: 16px 20px; }
+    .panel { padding: 20px; }
+    .room-code { font-size: 22px; letter-spacing: 4px; }
+    .mode-btn { padding: 16px; }
+    main { padding: 24px 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">Cam<span>Link</span></div>
+    <div class="status-pill">
+      <div class="status-dot" id="statusDot"></div>
+      <span id="statusText">idle</span>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+
+      <div class="mode-selector">
+        <button class="mode-btn active" id="btnShare" onclick="setMode('share')">
+          <div class="mode-icon">📱</div>
+          <div>Share Camera</div>
+          <div class="mode-label">Use on iPad / phone</div>
+        </button>
+        <button class="mode-btn" id="btnView" onclick="setMode('view')">
+          <div class="mode-icon">🖥</div>
+          <div>View Camera</div>
+          <div class="mode-label">Use on laptop / desktop</div>
+        </button>
+      </div>
+
+      <!-- SHARE PANEL (iPad) -->
+      <div class="panel active" id="sharePanel">
+        <div class="panel-title">Share your camera</div>
+
+        <div class="step-hint">
+          <strong>Step 1:</strong> Start camera here on iPad and get a room code.<br>
+          <strong>Step 2:</strong> On your laptop, choose "View Camera" and enter the code.<br>
+          <strong>Step 3:</strong> The iPad will automatically call the laptop when it connects.
+        </div>
+
+        <div class="video-wrapper">
+          <video id="localVideo" autoplay muted playsinline></video>
+          <div class="video-overlay"><div class="cam-icon">📷</div><div>Camera preview</div></div>
+          <div class="live-badge" id="shareLiveBadge">LIVE</div>
+          <div class="mic-badge" id="viewerMicBadge">🎤 Viewer speaking</div>
+          <button class="fullscreen-btn" onclick="goFullscreen('localVideo')">⛶</button>
+        </div>
+
+        <div class="controls">
+          <select id="cameraSelect" onchange="switchCamera()"><option value="">Camera (tap Start to load)</option></select>
+        </div>
+
+        <div class="room-display" id="roomDisplay">
+          <div class="room-label">Your room code — enter this on the laptop</div>
+          <div class="room-code" id="roomCode">—</div>
+          <div class="room-hint">The laptop can connect and optionally speak back to you.</div>
+        </div>
+
+        <div class="controls" style="margin-bottom:20px">
+          <button class="btn" id="startBtn" onclick="startSharing()">Start Camera</button>
+          <button class="btn danger" id="stopBtn" onclick="stopSharing()" style="display:none">Stop Sharing</button>
+        </div>
+
+        <!-- Hidden audio element to play viewer's mic on iPad -->
+        <audio id="viewerAudio" autoplay playsinline style="display:none"></audio>
+
+        <div class="log" id="shareLog"></div>
+      </div>
+
+      <!-- VIEW PANEL (Laptop) -->
+      <div class="panel" id="viewPanel">
+        <div class="panel-title">View remote camera</div>
+
+        <div class="step-hint">
+          <strong>Step 1:</strong> Start the camera on your iPad first and get the room code.<br>
+          <strong>Step 2:</strong> Enter the code below — the stream will appear automatically.
+        </div>
+
+        <div class="video-wrapper">
+          <video id="remoteVideo" autoplay playsinline></video>
+          <div class="video-overlay"><div class="cam-icon">📡</div><div>Waiting for stream…</div></div>
+          <div class="live-badge" id="viewLiveBadge">LIVE</div>
+          <button class="mute-btn" id="muteBtn" onclick="toggleMute()" title="Unmute audio">🔇 Tap to unmute</button>
+          <button class="fullscreen-btn" onclick="goFullscreen('remoteVideo')">⛶</button>
+        </div>
+
+        <!-- Audio controls — shown after connecting -->
+        <div class="audio-bar" id="audioBar">
+          <span class="audio-bar-label">🎤 Mic</span>
+          <div class="mic-meter"><div class="mic-meter-bar" id="micMeterBar"></div></div>
+          <button class="btn warn" id="micToggleBtn" onclick="toggleViewerMic()" style="padding:8px 16px;font-size:13px;">Enable Mic</button>
+        </div>
+
+        <div class="input-row">
+          <input type="text" id="roomInput" placeholder="Enter room code" maxlength="6" oninput="this.value=this.value.toUpperCase()">
+          <button class="btn" id="connectBtn" onclick="connectToRoom()">Connect</button>
+        </div>
+
+        <div class="log" id="viewLog"></div>
+      </div>
+
+    </div>
+  </main>
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────
+//  Two-way audio architecture:
+//
+//  SHARER (iPad):
+//    - Registers peer ID = "cl-" + roomCode
+//    - On data "knock" from viewer, calls viewer back with video+audio stream
+//    - Also listens for an INCOMING call from viewer (their mic stream)
+//    - Plays viewer's mic through hidden <audio> element
+//    - Shows "viewer speaking" badge while viewer mic is active
+//
+//  VIEWER (Laptop):
+//    - Registers as random peer, sends data knock to sharer
+//    - Receives sharer's stream (video+audio), plays with user-controlled mute
+//    - Can optionally enable mic: calls the sharer with mic-only stream
+//    - Mic level meter shown, toggle on/off at will
+// ─────────────────────────────────────────────────────────────
+
+let peer = null;
+let localStream = null;      // sharer: camera+mic stream
+let activeCall = null;       // sharer→viewer video call / viewer receiving call
+let viewerMicCall = null;    // viewer→sharer mic-only call
+let viewerMicStream = null;  // viewer's local mic stream
+let micAnalyser = null;
+let micMeterRaf = null;
+let myPeerId = null;
+let currentMode = 'share';
+
+const ICE = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' }
+  ]
+};
+
+// ── Helpers ───────────────────────────────────────────────────
+function ts() {
+  return new Date().toLocaleTimeString('en-GB', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+}
+function log(panelId, msg, type='') {
+  const el = document.getElementById(panelId);
+  const d = document.createElement('div');
+  d.className = 'entry ' + type;
+  d.innerHTML = `<span class="ts">${ts()}</span><span>${msg}</span>`;
+  el.appendChild(d);
+  el.scrollTop = el.scrollHeight;
+}
+function setStatus(state, text) {
+  document.getElementById('statusDot').className = 'status-dot ' + state;
+  document.getElementById('statusText').textContent = text;
+}
+function goFullscreen(id) {
+  const v = document.getElementById(id);
+  const fn = v.requestFullscreen || v.webkitRequestFullscreen || v.mozRequestFullScreen;
+  if (fn) fn.call(v);
+}
+function makeCode() {
+  const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from({length:6}, () => c[Math.floor(Math.random()*c.length)]).join('');
+}
+function cleanupPeer() {
+  stopViewerMic();
+  if (activeCall) { try { activeCall.close(); } catch(e){} activeCall = null; }
+  if (peer) { try { peer.destroy(); } catch(e){} peer = null; }
+  myPeerId = null;
+}
+
+// ── Mode switching ────────────────────────────────────────────
+function setMode(mode) {
+  currentMode = mode;
+  document.getElementById('btnShare').classList.toggle('active', mode==='share');
+  document.getElementById('btnView').classList.toggle('active', mode==='view');
+  document.getElementById('sharePanel').classList.toggle('active', mode==='share');
+  document.getElementById('viewPanel').classList.toggle('active', mode==='view');
+  cleanupPeer();
+}
+
+// ── Camera helpers ────────────────────────────────────────────
+async function loadCameras() {
+  try {
+    await navigator.mediaDevices.getUserMedia({ video: true });
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const cams = devices.filter(d => d.kind === 'videoinput');
+    const sel = document.getElementById('cameraSelect');
+    sel.innerHTML = '';
+    cams.forEach((cam, i) => {
+      const o = document.createElement('option');
+      o.value = cam.deviceId;
+      o.textContent = cam.label || `Camera ${i+1}`;
+      sel.appendChild(o);
+    });
+    const back = cams.find(c => /back|rear|environment/i.test(c.label));
+    if (back) sel.value = back.deviceId;
+  } catch(e) {
+    log('shareLog', 'Camera permission denied', 'err');
+  }
+}
+
+async function startLocalStream() {
+  const deviceId = document.getElementById('cameraSelect').value;
+  const constraints = {
+    video: deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: true
+  };
+  if (localStream) localStream.getTracks().forEach(t => t.stop());
+  localStream = await navigator.mediaDevices.getUserMedia(constraints);
+  const vid = document.getElementById('localVideo');
+  vid.srcObject = localStream;
+  vid.classList.add('streaming');
+  if (activeCall && activeCall.peerConnection) {
+    const sender = activeCall.peerConnection.getSenders().find(s => s.track?.kind === 'video');
+    if (sender) sender.replaceTrack(localStream.getVideoTracks()[0]);
+  }
+}
+
+async function switchCamera() {
+  if (localStream) await startLocalStream();
+}
+
+// ── SHARE side (iPad) ─────────────────────────────────────────
+async function startSharing() {
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true;
+  btn.textContent = 'Starting…';
+  log('shareLog', 'Requesting camera & mic access…', 'info');
+
+  try {
+    await loadCameras();
+    await startLocalStream();
+    log('shareLog', 'Camera & mic ready ✓', 'ok');
+
+    const roomCode = makeCode();
+    const sharerId = 'cl-' + roomCode;
+
+    cleanupPeer();
+    peer = new Peer(sharerId, { config: ICE });
+
+    peer.on('error', err => {
+      const msg = err.message || String(err);
+      if (msg.includes('taken') || msg.includes('unavailable')) {
+        log('shareLog', 'Room ID collision, retrying…', 'info');
+        btn.disabled = false; btn.textContent = 'Start Camera';
+        startSharing();
+      } else {
+        log('shareLog', 'Error: ' + msg, 'err');
+        setStatus('', 'error');
+        btn.disabled = false; btn.textContent = 'Retry';
+        btn.style.display = '';
+      }
+    });
+
+    peer.on('open', id => {
+      myPeerId = id;
+      document.getElementById('roomCode').textContent = roomCode;
+      document.getElementById('roomDisplay').classList.add('visible');
+      btn.style.display = 'none';
+      document.getElementById('stopBtn').style.display = '';
+      setStatus('ready', 'waiting for viewer');
+      log('shareLog', `Room ready. Code: ${roomCode}`, 'ok');
+    });
+
+    // ① Viewer knocks via data connection — sharer calls viewer back with video+audio
+    peer.on('connection', conn => {
+      log('shareLog', `Viewer connected (${conn.peer}) — sending stream…`, 'info');
+      conn.on('open', () => {
+        const call = peer.call(conn.peer, localStream);
+        activeCall = call;
+        setStatus('connected', 'streaming');
+        document.getElementById('shareLiveBadge').classList.add('visible');
+        log('shareLog', 'Streaming video + audio to viewer ✓', 'ok');
+
+        call.on('close', () => {
+          log('shareLog', 'Viewer disconnected', 'err');
+          setStatus('ready', 'waiting for viewer');
+          document.getElementById('shareLiveBadge').classList.remove('visible');
+          document.getElementById('viewerMicBadge').classList.remove('visible');
+          document.getElementById('viewerAudio').srcObject = null;
+          activeCall = null;
+        });
+        call.on('error', e => log('shareLog', 'Stream error: ' + e.message, 'err'));
+      });
+    });
+
+    // ② Viewer may also CALL the sharer with their mic stream — accept & play it
+    peer.on('call', incomingCall => {
+      log('shareLog', '🎤 Viewer mic stream incoming — accepting…', 'info');
+      incomingCall.answer(); // no stream back — sharer just receives
+      incomingCall.on('stream', micStream => {
+        const audio = document.getElementById('viewerAudio');
+        audio.srcObject = micStream;
+        audio.play().catch(() => {});
+        document.getElementById('viewerMicBadge').classList.add('visible');
+        log('shareLog', '🎤 Viewer mic active — you can hear them', 'ok');
+      });
+      incomingCall.on('close', () => {
+        document.getElementById('viewerMicBadge').classList.remove('visible');
+        document.getElementById('viewerAudio').srcObject = null;
+        log('shareLog', 'Viewer mic off', '');
+      });
+    });
+
+  } catch(e) {
+    log('shareLog', 'Error: ' + e.message, 'err');
+    btn.disabled = false;
+    btn.textContent = 'Start Camera';
+  }
+}
+
+function stopSharing() {
+  cleanupPeer();
+  if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+  const vid = document.getElementById('localVideo');
+  vid.srcObject = null; vid.classList.remove('streaming');
+  document.getElementById('roomDisplay').classList.remove('visible');
+  document.getElementById('shareLiveBadge').classList.remove('visible');
+  document.getElementById('viewerMicBadge').classList.remove('visible');
+  document.getElementById('viewerAudio').srcObject = null;
+  const btn = document.getElementById('startBtn');
+  btn.style.display = ''; btn.disabled = false; btn.textContent = 'Start Camera';
+  document.getElementById('stopBtn').style.display = 'none';
+  setStatus('', 'idle');
+  log('shareLog', 'Stopped.', '');
+}
+
+// ── VIEW side (Laptop) ────────────────────────────────────────
+async function connectToRoom() {
+  const raw = document.getElementById('roomInput').value.trim().toUpperCase();
+  if (!raw || raw.length < 6) { log('viewLog', 'Enter the full 6-character room code', 'err'); return; }
+
+  const connectBtn = document.getElementById('connectBtn');
+  connectBtn.disabled = true;
+  connectBtn.textContent = 'Connecting…';
+  log('viewLog', `Looking for room ${raw}…`, 'info');
+  setStatus('', 'connecting…');
+
+  cleanupPeer();
+  peer = new Peer({ config: ICE });
+
+  peer.on('error', err => {
+    log('viewLog', 'Peer error: ' + (err.message || err), 'err');
+    setStatus('', 'error');
+    resetConnectBtn();
+  });
+
+  peer.on('open', myId => {
+    log('viewLog', `Connected to signaling server`, 'info');
+    const sharerId = 'cl-' + raw;
+
+    // Step 1: data knock
+    const conn = peer.connect(sharerId, { reliable: true });
+    conn.on('error', e => {
+      log('viewLog', 'Could not reach sharer: ' + e.message, 'err');
+      log('viewLog', 'Make sure the iPad is streaming and the code is correct.', 'err');
+      setStatus('', 'idle');
+      resetConnectBtn();
+    });
+
+    // Step 2: wait for sharer to call us back with video+audio
+    peer.on('call', call => {
+      log('viewLog', 'Receiving stream from sharer…', 'info');
+      activeCall = call;
+      call.answer(); // viewer sends no stream here — mic handled separately
+
+      call.on('stream', stream => {
+        log('viewLog', 'Stream connected ✓', 'ok');
+        const vid = document.getElementById('remoteVideo');
+        vid.srcObject = stream;
+        vid.muted = true; // start muted (browser autoplay policy), user unmutes
+        vid.classList.add('streaming');
+        vid.play().catch(() => {});
+        setStatus('connected', 'live');
+        document.getElementById('viewLiveBadge').classList.add('visible');
+        document.getElementById('muteBtn').classList.add('visible');
+        document.getElementById('audioBar').classList.add('visible');
+        connectBtn.textContent = 'Disconnect';
+        connectBtn.disabled = false;
+        connectBtn.onclick = disconnectView;
+      });
+
+      call.on('close', () => {
+        log('viewLog', 'Stream ended', 'err');
+        onViewerDisconnected();
+      });
+      call.on('error', e => {
+        log('viewLog', 'Stream error: ' + e.message, 'err');
+        onViewerDisconnected();
+      });
+    });
+
+    // Timeout if sharer never calls back
+    setTimeout(() => {
+      if (!activeCall) {
+        log('viewLog', 'No response — check code and that iPad is streaming.', 'err');
+        setStatus('', 'idle');
+        resetConnectBtn();
+        cleanupPeer();
+      }
+    }, 20000);
+  });
+}
+
+function onViewerDisconnected() {
+  stopViewerMic();
+  setStatus('', 'idle');
+  document.getElementById('viewLiveBadge').classList.remove('visible');
+  document.getElementById('muteBtn').classList.remove('visible', 'unmuted');
+  document.getElementById('muteBtn').textContent = '🔇 Tap to unmute';
+  document.getElementById('audioBar').classList.remove('visible');
+  document.getElementById('remoteVideo').srcObject = null;
+  document.getElementById('remoteVideo').classList.remove('streaming');
+  resetConnectBtn();
+}
+
+// ── Viewer mic ────────────────────────────────────────────────
+async function toggleViewerMic() {
+  if (viewerMicStream) {
+    stopViewerMic();
+  } else {
+    await startViewerMic();
+  }
+}
+
+async function startViewerMic() {
+  const btn = document.getElementById('micToggleBtn');
+  btn.disabled = true;
+  btn.textContent = 'Requesting mic…';
+  log('viewLog', 'Requesting microphone access…', 'info');
+
+  try {
+    viewerMicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    log('viewLog', '🎤 Mic active — sharer can hear you', 'ok');
+
+    // Call the sharer with mic stream
+    const raw = document.getElementById('roomInput').value.trim().toUpperCase();
+    const sharerId = 'cl-' + raw;
+    viewerMicCall = peer.call(sharerId, viewerMicStream);
+
+    viewerMicCall.on('error', e => {
+      log('viewLog', 'Mic call error: ' + e.message, 'err');
+      stopViewerMic();
+    });
+    viewerMicCall.on('close', () => stopViewerMic());
+
+    // Mic level meter
+    startMicMeter(viewerMicStream);
+
+    btn.textContent = 'Disable Mic';
+    btn.classList.remove('warn');
+    btn.classList.add('danger');
+    btn.disabled = false;
+
+  } catch(e) {
+    log('viewLog', 'Mic permission denied: ' + e.message, 'err');
+    btn.disabled = false;
+    btn.textContent = 'Enable Mic';
+  }
+}
+
+function stopViewerMic() {
+  if (micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = null; }
+  if (micAnalyser) { try { micAnalyser.disconnect(); } catch(e){} micAnalyser = null; }
+  if (viewerMicCall) { try { viewerMicCall.close(); } catch(e){} viewerMicCall = null; }
+  if (viewerMicStream) { viewerMicStream.getTracks().forEach(t => t.stop()); viewerMicStream = null; }
+
+  document.getElementById('micMeterBar').style.width = '0%';
+  const btn = document.getElementById('micToggleBtn');
+  btn.textContent = 'Enable Mic';
+  btn.classList.remove('danger');
+  btn.classList.add('warn');
+  btn.disabled = false;
+}
+
+function startMicMeter(stream) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const source = ctx.createMediaStreamSource(stream);
+    micAnalyser = ctx.createAnalyser();
+    micAnalyser.fftSize = 512;
+    source.connect(micAnalyser);
+    const data = new Uint8Array(micAnalyser.frequencyBinCount);
+    const bar = document.getElementById('micMeterBar');
+
+    function tick() {
+      micAnalyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += Math.abs(data[i] - 128);
+      const level = Math.min(100, (sum / data.length) * 6);
+      bar.style.width = level + '%';
+      micMeterRaf = requestAnimationFrame(tick);
+    }
+    tick();
+  } catch(e) {}
+}
+
+// ── Viewer audio (receive) controls ──────────────────────────
+function toggleMute() {
+  const vid = document.getElementById('remoteVideo');
+  const btn = document.getElementById('muteBtn');
+  vid.muted = !vid.muted;
+  btn.textContent = vid.muted ? '🔇 Tap to unmute' : '🔊 Audio on';
+  btn.classList.toggle('unmuted', !vid.muted);
+}
+
+function disconnectView() {
+  if (activeCall) { try { activeCall.close(); } catch(e){} activeCall = null; }
+  cleanupPeer();
+  onViewerDisconnected();
+  log('viewLog', 'Disconnected.', '');
+}
+
+function resetConnectBtn() {
+  const btn = document.getElementById('connectBtn');
+  btn.disabled = false;
+  btn.textContent = 'Connect';
+  btn.onclick = connectToRoom;
+}
+
+// ── Init ──────────────────────────────────────────────────────
+// Do NOT call getUserMedia on load — must be triggered by user gesture for Neocities/browser security
+window.addEventListener('beforeunload', () => {
+  cleanupPeer();
+  if (localStream) localStream.getTracks().forEach(t => t.stop());
+});
+</script>
+</body>
+</html>
